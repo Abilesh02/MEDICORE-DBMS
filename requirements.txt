@@ -1,0 +1,4 @@
+pandas>=1.5
+matplotlib>=3.6
+numpy>=1.23
+pymongo>=4.3   # only needed for the MongoDB commands

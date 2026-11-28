@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediCore Live Dashboard</title>
+<style>
+:root{--bg:#f1f6f6;--card:#fff;--ink:#0e2f3a;--mute:#5b7c99;--line:#d9e6e6;--teal:#028090;--soft:#9cc9ce;--red:#d1495b;--amber:#f4a340;--mint:#02c39a}
+@media (prefers-color-scheme: dark){:root{--bg:#0b1d23;--card:#12303a;--ink:#eaf4f4;--mute:#9cc9ce;--line:#24505c;--teal:#02c39a;--soft:#3d7580}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Calibri,"Segoe UI",Arial,sans-serif}
+header{background:#0e2f3a;color:#fff;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+header h1{margin:0;font:700 24px Cambria,Georgia,serif}
+.status{display:flex;align-items:center;gap:8px;color:#9cc9ce;font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:#888}.dot.on{background:#02c39a;animation:pulse 2s infinite}.dot.off{background:#d1495b}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(2,195,154,.6)}70%{box-shadow:0 0 0 8px rgba(2,195,154,0)}100%{box-shadow:0 0 0 0 rgba(2,195,154,0)}}
+main{max-width:1250px;margin:auto;padding:20px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.kpi b{display:block;font:700 28px Cambria,Georgia,serif;color:var(--teal)}.kpi span{color:var(--mute);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;margin-bottom:14px}
+h2{margin:0 0 10px;font:700 16px Cambria,Georgia,serif}
+.chart{position:relative;height:260px}.tall{height:360px}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+select,input,button{width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+button{background:var(--teal);color:#fff;border:0;cursor:pointer;margin-top:12px;font-weight:700}button:hover{opacity:.9}
+button.small{width:auto;padding:3px 10px;margin:0;background:var(--red);font-size:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#msg{margin-top:10px;font-size:14px;min-height:20px}.ok{color:var(--mint)}.err{color:var(--red)}
+table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;color:var(--mute);border-bottom:1px solid var(--line);padding:5px}
+td{padding:5px;border-bottom:1px solid var(--line)}
+.tag{padding:1px 8px;border-radius:10px;font-size:12px;color:#fff}.Booked{background:var(--teal)}.Completed{background:#2e8b57}.Cancelled{background:#888}.No-Show{background:var(--red)}
+</style>
+</head>
+<body>
+<header><h1>MediCore Live Dashboard</h1><div class="status"><span id="dot" class="dot"></span><span>Live, updated <b id="stamp">--:--:--</b> (refreshes every 4 s)</span></div></header>
+<main>
+<div class="kpis" id="kpis"></div>
+<div class="grid">
+  <div class="card"><h2>Upcoming load: forecast vs booked (changes live as you book)</h2><div class="chart"><canvas id="cForecast"></canvas></div></div>
+  <div class="card"><h2>Book or cancel an appointment</h2>
+    <div class="row"><div><label for="fDoctor">Doctor</label><select id="fDoctor"></select></div><div><label for="fDate">Date</label><input type="date" id="fDate"></div></div>
+    <div class="row"><div><label for="fSlot">Free slot</label><select id="fSlot"></select></div><div><label for="fPatient">Patient ID (1 to 1500)</label><input type="number" id="fPatient" min="1" max="1500" value="1"></div></div>
+    <label for="fType">Visit type</label><select id="fType"><option>New</option><option>Follow-up</option></select>
+    <button id="bBook">Book appointment</button><div id="msg"></div></div>
+</div>
+<div class="grid">
+  <div class="card"><h2>Live activity (latest status changes)</h2><div style="overflow-x:auto"><table id="tActivity"></table></div></div>
+  <div class="card"><h2>Highest no-show risk among upcoming bookings</h2><div style="overflow-x:auto"><table id="tRisk"></table></div></div>
+</div>
+<div class="grid">
+  <div class="card"><h2>Appointments by hour</h2><div class="chart"><canvas id="cPeak"></canvas></div></div>
+  <div class="card"><h2>No-show % by weekday</h2><div class="chart"><canvas id="cWeekday"></canvas></div></div>
+  <div class="card"><h2>No-show % by booking lead time</h2><div class="chart"><canvas id="cLead"></canvas></div></div>
+  <div class="card"><h2>Average waiting time per week (min)</h2><div class="chart"><canvas id="cWait"></canvas></div></div>
+  <div class="card"><h2>Doctor utilisation (%)</h2><div class="chart tall"><canvas id="cUtil"></canvas></div></div>
+</div>
+</main>
+<script src="/static/chart.umd.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+Chart.defaults.color = css('--mute'); Chart.defaults.borderColor = css('--line'); Chart.defaults.font.family = 'Calibri, "Segoe UI", Arial, sans-serif';
+const charts = {};
+function upsert(id, type, labels, datasets, extra) {
+  const data = { labels, datasets };
+  if (charts[id]) { charts[id].data = data; charts[id].update(); return; }
+  charts[id] = new Chart($(id), { type, data, options: Object.assign({ responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+    plugins: { legend: { display: datasets.length > 1 } } }, extra || {}) });
+}
+let doctorsLoaded = false;
+function render(s) {
+  const k = s.kpis;
+  $('kpis').innerHTML = [['Past appointments', k.total_appts.toLocaleString()], ['Upcoming booked', s.upcoming_booked.toLocaleString()], ['No-show rate', k.no_show_pct + '%'],
+    ['Cancel rate', k.cancel_pct + '%'], ['Avg wait', k.avg_wait + ' min']].map(([t, v]) => `<div class="card kpi"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join('');
+  upsert('cForecast', 'bar', s.forecast.map(r => r.appt_date.slice(5) + ' ' + r.weekday),
+    [{ label: 'forecast', data: s.forecast.map(r => r.forecast), backgroundColor: css('--soft') }, { label: 'booked', data: s.forecast.map(r => r.booked), backgroundColor: css('--teal') }],
+    { scales: { x: { stacked: false } } });
+  upsert('cPeak', 'bar', s.peak.map(r => r.hour + ':00'), [{ data: s.peak.map(r => r.appointments), backgroundColor: css('--teal') }]);
+  upsert('cWeekday', 'bar', s.weekday.map(r => r.weekday), [{ data: s.weekday.map(r => r.no_show_pct), backgroundColor: s.weekday.map(r => r.no_show_pct > 14 ? css('--red') : css('--soft')) }]);
+  upsert('cLead', 'bar', s.lead.map(r => r.lead_bucket), [{ data: s.lead.map(r => r.no_show_pct), backgroundColor: css('--amber') }]);
+  upsert('cWait', 'line', s.wait.map(r => r.week_start.slice(5)), [{ data: s.wait.map(r => r.avg_wait), borderColor: css('--teal'), backgroundColor: css('--teal'), tension: .25 }]);
+  const u = s.util.slice().sort((a, b) => b.utilisation_pct - a.utilisation_pct);
+  upsert('cUtil', 'bar', u.map(r => r.doctor + ' (' + r.dept_name + ')'), [{ data: u.map(r => r.utilisation_pct), backgroundColor: css('--teal') }], { indexAxis: 'y' });
+  $('tActivity').innerHTML = '<tr><th>Time</th><th>Appt</th><th>Patient</th><th>Doctor</th><th>When</th><th>Change</th><th></th></tr>' + s.activity.map(r =>
+    `<tr><td>${esc(r.changed_at.slice(11, 19))}</td><td>${r.appt_id}</td><td>${esc(r.patient)}</td><td>${esc(r.doctor)}</td><td>${esc(r.appt_date.slice(5))} ${esc(r.slot_time)}</td>` +
+    `<td>${esc(r.old_status)} &rarr; <span class="tag ${esc(r.new_status)}">${esc(r.new_status)}</span></td>` +
+    `<td>${r.current_status === 'Booked' ? `<button class="small" data-cancel="${r.appt_id}">Cancel</button>` : ''}</td></tr>`).join('');
+  $('tRisk').innerHTML = '<tr><th>Appt</th><th>Patient</th><th>Doctor</th><th>When</th><th>Lead</th><th>Risk</th></tr>' + s.risk.map(r =>
+    `<tr><td>${r.appt_id}</td><td>${esc(r.patient)}</td><td>${esc(r.doctor)}</td><td>${esc(r.appt_date.slice(5))} ${esc(r.slot_time)}</td><td>${r.lead_days} d</td><td><b>${r.risk_pct}%</b></td></tr>`).join('');
+  if (!doctorsLoaded) {
+    $('fDoctor').innerHTML = s.doctors.map(d => `<option value="${d.doctor_id}">${esc(d.full_name)} (${esc(d.dept_name)})</option>`).join('');
+    if (s.forecast.length) $('fDate').value = s.forecast[s.forecast.length - 1].appt_date;
+    doctorsLoaded = true; loadSlots();
+  }
+}
+async function loadSlots() {
+  const d = $('fDoctor').value, date = $('fDate').value;
+  if (!d || !date) return;
+  const r = await (await fetch(`/api/slots?doctor=${d}&date=${date}`)).json();
+  $('fSlot').innerHTML = r.slots.length ? r.slots.map(t => `<option>${t}</option>`).join('') : '<option value="">No free slots</option>';
+}
+function say(text, ok) { $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'err'; }
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
+}
+async function refresh() {
+  try { render(await (await fetch('/api/snapshot')).json()); $('dot').className = 'dot on'; $('stamp').textContent = new Date().toLocaleTimeString(); }
+  catch (e) { $('dot').className = 'dot off'; }
+}
+$('fDoctor').addEventListener('change', loadSlots); $('fDate').addEventListener('change', loadSlots);
+$('bBook').addEventListener('click', async () => {
+  const slot = $('fSlot').value;
+  if (!slot) return say('Choose a date with a free slot', false);
+  const r = await post('/api/book', { patient: $('fPatient').value, doctor: $('fDoctor').value, date: $('fDate').value, slot, visit_type: $('fType').value });
+  say(r.ok ? 'Booked appointment ' + r.appt_id : 'Rejected: ' + r.error, r.ok);
+  await loadSlots(); refresh();
+});
+$('tActivity').addEventListener('click', async e => {
+  const id = e.target.dataset && e.target.dataset.cancel;
+  if (!id) return;
+  const r = await post('/api/cancel', { appt: id });
+  say(r.ok ? 'Cancelled appointment ' + id : 'Rejected: ' + r.error, r.ok);
+  await loadSlots(); refresh();
+});
+refresh(); setInterval(refresh, 4000);
+</script>
+</body>
+</html>
